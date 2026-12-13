@@ -12,7 +12,8 @@ from utils.report import build_scorecard_pdf
 from utils.video_avatar import BeyondPresenceClient
 
 
-load_dotenv()
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
 for _secret_name in ("GROQ_API_KEY", "BEYOND_PRESENCE_API_KEY"):
     if os.getenv(_secret_name):
         continue
@@ -20,8 +21,6 @@ for _secret_name in ("GROQ_API_KEY", "BEYOND_PRESENCE_API_KEY"):
         os.environ[_secret_name] = st.secrets[_secret_name]
     except (FileNotFoundError, KeyError):
         continue
-
-ROOT = Path(__file__).resolve().parent
 
 st.set_page_config(
     page_title="AI Interviewer | Practice with confidence",

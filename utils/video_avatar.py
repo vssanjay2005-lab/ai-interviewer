@@ -14,7 +14,7 @@ class BeyondPresenceClient:
         if not self.api_key:
             raise ValueError(
                 "BEYOND_PRESENCE_API_KEY is missing. Add your Beyond Presence API "
-                "key to .env to load avatars."
+                "key to the project's .env file or Streamlit Cloud Secrets to load avatars."
             )
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
@@ -40,7 +40,8 @@ class BeyondPresenceClient:
             if response.status_code == 401:
                 raise ValueError(
                     "Beyond Presence rejected the API key. Create a key in Studio > "
-                    "Settings > API Keys and update BEYOND_PRESENCE_API_KEY in .env."
+                    "Settings > API Keys and update BEYOND_PRESENCE_API_KEY in .env "
+                    "or Streamlit Cloud Secrets."
                 )
             if response.status_code == 402:
                 raise ValueError(
