@@ -1,3 +1,4 @@
+import base64
 import os
 from datetime import date
 from pathlib import Path
@@ -96,13 +97,12 @@ if stage == "setup":
           color:#cbd5e1;font-size:11px;padding:2px 3px 14px; }
         .live-tag { color:#a5f3fc;font-size:10px;font-weight:700;letter-spacing:.08em; }
         .preview-video { position:relative;height:188px;overflow:hidden;border:1px solid rgba(148,163,184,.12);
-          border-radius:13px;background:radial-gradient(ellipse at 50% 27%,#40506a 0,#26344b 30%,#192436 67%,#111827 100%);
+          border-radius:13px;background:#111827;
           display:flex;align-items:center;justify-content:center; }
-        .avatar-glow { position:absolute;width:154px;height:154px;top:31px;border-radius:50%;
-          background:radial-gradient(circle at 50% 35%,#d1d5db 0,#8794a8 28%,#4b5c74 54%,transparent 72%);
-          opacity:.78; }
-        .avatar-silhouette { position:absolute;width:220px;height:105px;bottom:-36px;border-radius:50% 50% 0 0;
-          background:linear-gradient(120deg,#63728a,#26364d 74%);filter:blur(1px); }
+        .avatar-portrait { position:absolute;inset:0;width:100%;height:100%;
+          object-fit:cover;object-position:center 36%; }
+        .preview-video:after { content:"";position:absolute;inset:0;pointer-events:none;
+          background:linear-gradient(180deg,rgba(10,14,24,.02) 38%,rgba(10,14,24,.58) 100%); }
         .waveform { position:absolute;z-index:2;right:14px;bottom:14px;display:flex;
           align-items:center;gap:3px;height:18px; }
         .waveform i { display:block;width:2px;border-radius:4px;
@@ -299,13 +299,17 @@ if stage == "setup":
         )
 
     with hero_right:
+        avatar_image = base64.b64encode(
+            (ROOT / "assets" / "interviewer-avatar.jpg").read_bytes()
+        ).decode("ascii")
         st.markdown(
-            """
+            f"""
             <div class="preview">
               <div class="preview-top"><span>INTERVIEW SESSION PREVIEW</span><span class="live-tag">● DEMO PREVIEW</span></div>
               <div class="preview-video">
-                <div class="avatar-glow"></div><div class="avatar-silhouette"></div>
-                <div class="video-caption">AI interviewer · Ready when you are</div>
+                <img class="avatar-portrait" src="data:image/jpeg;base64,{avatar_image}"
+                  alt="Illustrative AI interviewer portrait">
+                <div class="video-caption">AI interviewer · Illustrative preview</div>
                 <div class="waveform" aria-hidden="true">
                   <i style="height:5px"></i><i style="height:10px"></i><i style="height:7px"></i>
                   <i style="height:15px"></i><i style="height:8px"></i><i style="height:12px"></i>

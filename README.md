@@ -5,6 +5,7 @@ An AI-powered mock interview app built with Streamlit, Groq, and Beyond Presence
 ## Features
 
 - Responsive dark landing page with an integrated interview setup
+- Static portrait in the landing-page preview (the live video avatar appears during a video interview)
 - Resume parsing for PDF files up to 5 MB
 - Candidate and target-role setup
 - Text interview mode with 5 tailored questions
@@ -45,6 +46,7 @@ Open the URL printed by Streamlit, usually `http://localhost:8501`.
 4. Deploy the app. Streamlit installs dependencies from `requirements.txt`.
 
 Never commit `.env` or paste API keys into source files; configure secrets in Streamlit Cloud instead.
+The landing-page portrait is a static Unsplash image used as an illustration; it is not a live avatar feed.
 
 ## Environment variables
 
