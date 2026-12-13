@@ -4,6 +4,8 @@ from pathlib import Path
 
 import streamlit as st
 
+from utils.auth import build_demo_user, init_auth_db
+from utils.auth_ui import render_login_page, render_signup_page
 from utils.pdf_parser import extract_text_from_pdf
 from utils.groq_client import GroqClient
 from utils.report import build_scorecard_pdf
@@ -20,7 +22,12 @@ st.set_page_config(
 )
 
 sync_secrets_to_env(ROOT / ".env")
+init_auth_db()
 
+if "auth_user" not in st.session_state:
+    st.session_state.auth_user = None
+if "auth_view" not in st.session_state:
+    st.session_state.auth_view = "landing"
 if "stage" not in st.session_state:
     st.session_state.stage = "setup"
 if "messages" not in st.session_state:
@@ -30,6 +37,63 @@ if "question_count" not in st.session_state:
 if "evaluation" not in st.session_state:
     st.session_state.evaluation = None
 
+
+def reset_interview():
+    st.session_state.stage = "setup"
+    st.session_state.messages = []
+    st.session_state.question_count = 0
+    st.session_state.evaluation = None
+    for key in ("groq", "avatar_room", "avatar_agent_id", "resume_text"):
+        st.session_state.pop(key, None)
+
+
+def navigate_auth(view: str):
+    st.session_state.auth_view = view
+    st.rerun()
+
+
+def complete_login(user: dict):
+    st.session_state.auth_user = user
+    st.session_state.auth_view = "app"
+    st.session_state.stage = "setup"
+    if not user.get("is_demo") and not st.session_state.get("candidate_name_input"):
+        st.session_state["candidate_name_input"] = user["full_name"]
+    st.rerun()
+
+
+def complete_signup(user: dict, message: str):
+    st.session_state.auth_notice = message
+    st.session_state.prefill_login_email = user["email"]
+    st.session_state.auth_view = "login"
+    st.rerun()
+
+
+def enter_demo_mode():
+    st.session_state.auth_user = build_demo_user()
+    st.session_state.auth_view = "app"
+    st.session_state.stage = "setup"
+    st.session_state.pop("auth_notice", None)
+    st.rerun()
+
+
+def logout_user(target_view: str = "landing"):
+    reset_interview()
+    st.session_state.auth_user = None
+    st.session_state.auth_view = target_view
+    st.session_state.pop("candidate_name_input", None)
+    st.rerun()
+
+
+if st.session_state.auth_user is None:
+    if st.session_state.auth_view == "login":
+        render_login_page(complete_login, enter_demo_mode, navigate_auth)
+        st.stop()
+    if st.session_state.auth_view == "signup":
+        render_signup_page(complete_signup, enter_demo_mode, navigate_auth)
+        st.stop()
+    st.session_state.stage = "setup"
+
+auth_user = st.session_state.auth_user
 stage = st.session_state.stage
 if stage == "setup":
     st.markdown(
@@ -128,7 +192,19 @@ if stage == "setup":
         [data-testid="stExpander"] { background:#0d1421;border:1px solid #2b374b;border-radius:12px; }
         [data-testid="stExpander"] summary,[data-testid="stExpander"] p { color:#d5deeb!important; }
         [data-testid="stTextInput"] input,[data-testid="stSelectbox"] div[data-baseweb="select"] > div {
-          color:#f8fafc;background:#0d1421;border:1px solid #2b374b;border-radius:9px; }
+          color:#f8fafc!important;background:#0d1421!important;border:1px solid #2b374b;border-radius:9px; }
+        .account-pill { display:inline-flex;align-items:center;gap:8px;padding:7px 12px;
+          border-radius:999px;border:1px solid rgba(129,140,248,.32);
+          background:rgba(37,99,235,.14);color:#e2e8f0;font-size:12px;font-weight:600; }
+        .account-pill .demo-dot { width:7px;height:7px;border-radius:50%;background:#67e8f9; }
+        .auth-gate-card { text-align:center;padding:34px 28px;border:1px solid rgba(129,140,248,.28);
+          border-radius:18px;background:linear-gradient(140deg,rgba(20,29,46,.98),rgba(15,22,36,.99));
+          box-shadow:0 24px 70px rgba(0,0,0,.22);margin-bottom:14px; }
+        .auth-gate-card h3 { margin:0;color:#f8fafc;font-size:24px;letter-spacing:-.03em; }
+        .auth-gate-card p { margin:10px auto 0;max-width:560px;color:#9aa8bd;font-size:13px;line-height:1.7; }
+        .demo-banner { padding:12px 16px;border-radius:12px;margin:0 0 18px;
+          border:1px solid rgba(96,165,250,.35);background:rgba(37,99,235,.15);
+          color:#dbeafe;font-size:13px;line-height:1.6; }
         [data-testid="stTextInput"] input:focus { border-color:#818cf8;box-shadow:0 0 0 1px #818cf8; }
         [data-testid="stFileUploader"] section { background:#0d1421;border:1px dashed #46546c;border-radius:12px; }
         [data-testid="stFileUploader"] section small,[data-testid="stFileUploader"] section span { color:#aab6c8!important; }
@@ -230,374 +306,491 @@ def process_answer(answer: str):
         st.error(f"Could not generate the next question: {exc}")
 
 
-def reset_interview():
-    st.session_state.stage = "setup"
-    st.session_state.messages = []
-    st.session_state.question_count = 0
-    st.session_state.evaluation = None
-    for key in ("groq", "avatar_room", "avatar_agent_id", "resume_text"):
-        st.session_state.pop(key, None)
-
-
 def set_target_role(role: str):
     st.session_state["target_role_input"] = role
 
 
 if stage != "setup":
-    st.markdown(
-        '<div class="brand"><div class="brand-mark">AI</div>'
-        '<div><div class="brand-name">AI Interviewer</div>'
-        '<div class="subtitle">Practice with confidence. Perform with clarity.</div></div></div>',
-        unsafe_allow_html=True,
-    )
+    hdr_left, hdr_right = st.columns([3.4, 1.6], vertical_alignment="center")
+    with hdr_left:
+        st.markdown(
+            '<div class="brand"><div class="brand-mark">AI</div>'
+            '<div><div class="brand-name">AI Interviewer</div>'
+            '<div class="subtitle">Practice with confidence. Perform with clarity.</div></div></div>',
+            unsafe_allow_html=True,
+        )
+    with hdr_right:
+        if auth_user is not None:
+            badge_text = "Demo Mode" if auth_user.get("is_demo") else auth_user["full_name"]
+            st.caption(f"Signed in as · {badge_text}")
+            if st.button("Sign Out", key="interview_sign_out_btn", use_container_width=True):
+                logout_user("landing")
 
 if stage == "setup":
     st.markdown('<div class="landing-page"></div>', unsafe_allow_html=True)
-    st.markdown(
-        """
-        <nav class="landing-nav">
-          <a class="landing-brand" href="/">
-            <span class="brand-icon">H</span><span>HireMind <span style="color:#a5b4fc">AI</span></span>
-          </a>
-          <div class="nav-links">
-            <a href="#how-it-works">How It Works</a>
-            <a href="#interview-modes">Interview Modes</a>
-            <a href="#features">Features</a>
-          </div>
-          <a class="nav-cta" href="#interview-setup">Start Practice Interview</a>
-        </nav>
-        """,
-        unsafe_allow_html=True,
-    )
 
-    hero_left, hero_right = st.columns([1.08, 0.92], gap="large")
-    with hero_left:
+    if auth_user is None:
+        nav_brand, nav_links_col, nav_login, nav_signup, nav_demo = st.columns(
+            [1.6, 2.3, 0.85, 0.95, 1.05],
+            vertical_alignment="center",
+        )
+        with nav_brand:
+            st.markdown(
+                '<div class="landing-brand">'
+                '<span class="brand-icon">H</span><span>HireMind <span style="color:#a5b4fc">AI</span></span>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+        with nav_links_col:
+            st.markdown(
+                """
+                <div class="nav-links" style="justify-content:center;">
+                  <a href="#how-it-works">How It Works</a>
+                  <a href="#interview-setup">Interview Studio</a>
+                  <a href="#features">Features</a>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with nav_login:
+            if st.button("Log In", key="landing_nav_login", use_container_width=True):
+                navigate_auth("login")
+        with nav_signup:
+            if st.button("Sign Up", key="landing_nav_signup", type="primary", use_container_width=True):
+                navigate_auth("signup")
+        with nav_demo:
+            if st.button("Try Demo", key="landing_nav_demo", use_container_width=True):
+                enter_demo_mode()
+        st.markdown('<div style="border-bottom:1px solid var(--border);margin:10px 0 26px;"></div>', unsafe_allow_html=True)
+
+        hero_left, hero_right = st.columns([1.08, 0.92], gap="large")
+        with hero_left:
+            st.markdown(
+                """
+                <section class="hero-copy">
+                  <span class="eyebrow"><span class="pulse"></span> YOUR NEXT INTERVIEW STARTS HERE</span>
+                  <h1>Ace your next tech interview with <span>AI that gets you.</span></h1>
+                  <p>Practice with questions shaped by your resume, get fast and thoughtful feedback,
+                  and build confidence before the real conversation.</p>
+                </section>
+                """,
+                unsafe_allow_html=True,
+            )
+            cta_col1, cta_col2, cta_col3 = st.columns([1.25, 1.15, 0.9], gap="small")
+            with cta_col1:
+                if st.button("Get Started Free →", key="hero_signup_btn", type="primary", use_container_width=True):
+                    navigate_auth("signup")
+            with cta_col2:
+                if st.button("Try Demo (1-Click)", key="hero_try_demo_btn", use_container_width=True):
+                    enter_demo_mode()
+            with cta_col3:
+                if st.button("Log In", key="hero_login_btn", use_container_width=True):
+                    navigate_auth("login")
+            st.markdown(
+                """
+                <div class="hero-trust">
+                  <span>POWERED BY</span><span class="trust-pill">Groq</span>
+                  <span class="trust-pill">Beyond Presence</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        with hero_right:
+            avatar_image = base64.b64encode(
+                (ROOT / "assets" / "interviewer-avatar.jpg").read_bytes()
+            ).decode("ascii")
+            st.markdown(
+                f"""
+                <div class="preview">
+                  <div class="preview-top"><span>INTERVIEW SESSION PREVIEW</span><span class="live-tag">● DEMO PREVIEW</span></div>
+                  <div class="preview-video">
+                    <img class="avatar-portrait" src="data:image/jpeg;base64,{avatar_image}"
+                      alt="Illustrative AI interviewer portrait">
+                    <div class="video-caption">AI interviewer · Illustrative preview</div>
+                    <div class="waveform" aria-hidden="true">
+                      <i style="height:5px"></i><i style="height:10px"></i><i style="height:7px"></i>
+                      <i style="height:15px"></i><i style="height:8px"></i><i style="height:12px"></i>
+                      <i style="height:5px"></i><i style="height:9px"></i><i style="height:14px"></i>
+                      <i style="height:7px"></i><i style="height:11px"></i><i style="height:5px"></i>
+                    </div>
+                  </div>
+                  <div class="preview-metrics">
+                    <div class="metric-mini"><div class="metric-label">OVERALL SCORE</div>
+                      <div class="metric-value">86<span>↑ 12%</span></div></div>
+                    <div class="metric-mini"><div class="metric-label">INTERVIEW READINESS</div>
+                      <div class="metric-value">Strong<span>●</span></div></div>
+                  </div>
+                  <div class="score-bars">
+                    <div class="score-line"><span>Technical</span><div class="bar-track"><div class="bar-fill" style="width:86%"></div></div><b>86</b></div>
+                    <div class="score-line"><span>Communication</span><div class="bar-track"><div class="bar-fill" style="width:78%"></div></div><b>78</b></div>
+                    <div class="score-line"><span>Resume match</span><div class="bar-track"><div class="bar-fill" style="width:92%"></div></div><b>92</b></div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        st.markdown('<div id="interview-setup"></div>', unsafe_allow_html=True)
         st.markdown(
             """
-            <section class="hero-copy">
-              <span class="eyebrow"><span class="pulse"></span> YOUR NEXT INTERVIEW STARTS HERE</span>
-              <h1>Ace your next tech interview with <span>AI that gets you.</span></h1>
-              <p>Practice with questions shaped by your resume, get fast and thoughtful feedback,
-              and build confidence before the real conversation.</p>
-              <div class="hero-actions">
-                <a class="hero-cta" href="#interview-setup">Launch Interview <span style="margin-left:9px">→</span></a>
-                <a class="hero-secondary" href="#how-it-works">See how it works</a>
-              </div>
-              <div class="hero-trust">
-                <span>POWERED BY</span><span class="trust-pill">Groq</span>
-                <span class="trust-pill">Beyond Presence</span>
-              </div>
-            </section>
+            <div class="section-heading">
+              <span class="section-kicker">START PRACTICING</span>
+              <h2>Make your next answer count</h2>
+              <p>Sign in to your account or click <strong>Try Demo</strong> to explore the full mock
+              interview studio immediately without registering.</p>
+            </div>
+            <div class="auth-gate-card">
+              <h3>Ready to launch your AI mock interview?</h3>
+              <p>Create a free account to sign in securely with your email and password, or use
+              1-click Demo Mode for instant HR &amp; recruiter evaluation.</p>
+            </div>
             """,
             unsafe_allow_html=True,
         )
+        gate_c1, gate_c2, gate_c3 = st.columns(3, gap="medium")
+        with gate_c1:
+            if st.button("Log In", key="gate_login_btn", type="primary", use_container_width=True):
+                navigate_auth("login")
+        with gate_c2:
+            if st.button("Create Account", key="gate_signup_btn", use_container_width=True):
+                navigate_auth("signup")
+        with gate_c3:
+            if st.button("Try Demo (No Account Needed)", key="gate_demo_btn", use_container_width=True):
+                enter_demo_mode()
+    else:
+        if auth_user.get("is_demo"):
+            nav_brand, nav_badge, nav_create, nav_logout = st.columns(
+                [1.8, 2.5, 1.15, 0.95],
+                vertical_alignment="center",
+            )
+            with nav_brand:
+                st.markdown(
+                    '<div class="landing-brand">'
+                    '<span class="brand-icon">H</span><span>HireMind <span style="color:#a5b4fc">AI</span></span>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+            with nav_badge:
+                st.markdown(
+                    '<div style="display:flex;justify-content:flex-end;">'
+                    '<span class="account-pill"><span class="demo-dot"></span>Demo Mode · Full Access</span>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+            with nav_create:
+                if st.button("Create Account", key="demo_bar_signup", type="primary", use_container_width=True):
+                    logout_user("signup")
+            with nav_logout:
+                if st.button("Exit Demo", key="demo_bar_logout", use_container_width=True):
+                    logout_user("landing")
+        else:
+            nav_brand, nav_badge, nav_logout = st.columns(
+                [2.0, 3.3, 1.0],
+                vertical_alignment="center",
+            )
+            with nav_brand:
+                st.markdown(
+                    '<div class="landing-brand">'
+                    '<span class="brand-icon">H</span><span>HireMind <span style="color:#a5b4fc">AI</span></span>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+            with nav_badge:
+                st.markdown(
+                    f'<div style="display:flex;justify-content:flex-end;">'
+                    f'<span class="account-pill">{auth_user["full_name"]} · {auth_user["email"]}</span>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+            with nav_logout:
+                if st.button("Sign Out", key="auth_bar_logout", use_container_width=True):
+                    logout_user("landing")
 
-    with hero_right:
-        avatar_image = base64.b64encode(
-            (ROOT / "assets" / "interviewer-avatar.jpg").read_bytes()
-        ).decode("ascii")
-        st.markdown(
-            f"""
-            <div class="preview">
-              <div class="preview-top"><span>INTERVIEW SESSION PREVIEW</span><span class="live-tag">● DEMO PREVIEW</span></div>
-              <div class="preview-video">
-                <img class="avatar-portrait" src="data:image/jpeg;base64,{avatar_image}"
-                  alt="Illustrative AI interviewer portrait">
-                <div class="video-caption">AI interviewer · Illustrative preview</div>
-                <div class="waveform" aria-hidden="true">
-                  <i style="height:5px"></i><i style="height:10px"></i><i style="height:7px"></i>
-                  <i style="height:15px"></i><i style="height:8px"></i><i style="height:12px"></i>
-                  <i style="height:5px"></i><i style="height:9px"></i><i style="height:14px"></i>
-                  <i style="height:7px"></i><i style="height:11px"></i><i style="height:5px"></i>
+        st.markdown('<div style="border-bottom:1px solid var(--border);margin:10px 0 22px;"></div>', unsafe_allow_html=True)
+
+        if auth_user.get("is_demo"):
+            st.markdown(
+                """
+                <div class="demo-banner">
+                  <strong>Demo Mode active</strong> — You have full 1-click access to test resume
+                  parsing, Text &amp; Video AI interviews, scorecard evaluation, and PDF report export.
                 </div>
-              </div>
-              <div class="preview-metrics">
-                <div class="metric-mini"><div class="metric-label">OVERALL SCORE</div>
-                  <div class="metric-value">86<span>↑ 12%</span></div></div>
-                <div class="metric-mini"><div class="metric-label">INTERVIEW READINESS</div>
-                  <div class="metric-value">Strong<span>●</span></div></div>
-              </div>
-              <div class="score-bars">
-                <div class="score-line"><span>Technical</span><div class="bar-track"><div class="bar-fill" style="width:86%"></div></div><b>86</b></div>
-                <div class="score-line"><span>Communication</span><div class="bar-track"><div class="bar-fill" style="width:78%"></div></div><b>78</b></div>
-                <div class="score-line"><span>Resume match</span><div class="bar-track"><div class="bar-fill" style="width:92%"></div></div><b>92</b></div>
-              </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        st.markdown('<div id="interview-setup"></div>', unsafe_allow_html=True)
+        st.markdown(
+            """
+            <div class="section-heading">
+              <span class="section-kicker">START PRACTICING</span>
+              <h2>Make your next answer count</h2>
+              <p>Set up a tailored mock interview in under a minute. Your resume is analyzed in memory
+              and used only to personalize your session.</p>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    st.markdown('<div id="interview-setup"></div>', unsafe_allow_html=True)
-    st.markdown(
-        """
-        <div class="section-heading">
-          <span class="section-kicker">START PRACTICING</span>
-          <h2>Make your next answer count</h2>
-          <p>Set up a tailored mock interview in under a minute. Your resume is analyzed in memory
-          and used only to personalize your session.</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+        with st.container(border=True, key="landing-setup-card"):
+            st.markdown(
+                """
+                <div class="setup-intro"><h3>Build your interview session</h3>
+                <p>Add your details, upload a PDF resume, and choose how you want to practice.</p></div>
+                """,
+                unsafe_allow_html=True,
+            )
+            setup_left, setup_right = st.columns([1, 1], gap="large")
+            with setup_left:
+                st.markdown("**01 · Candidate details**")
+                name = st.text_input(
+                    "Candidate name",
+                    placeholder="e.g. Alex Morgan",
+                    key="candidate_name_input",
+                )
+                role = st.text_input(
+                    "Target job role",
+                    placeholder="e.g. Python Backend Developer",
+                    key="target_role_input",
+                )
+                st.markdown('<p class="role-caption">QUICK SELECT A ROLE</p>', unsafe_allow_html=True)
+                role_columns = st.columns(4)
+                for role_column, suggested_role in zip(
+                    role_columns,
+                    ["Python Developer", "AI/ML Engineer", "Frontend Developer", "Data Analyst"],
+                ):
+                    with role_column:
+                        st.button(
+                            suggested_role,
+                            key=f"role-chip-{suggested_role}",
+                            on_click=set_target_role,
+                            args=(suggested_role,),
+                            use_container_width=True,
+                        )
 
-    with st.container(border=True, key="landing-setup-card"):
-        st.markdown(
-            """
-            <div class="setup-intro"><h3>Build your interview session</h3>
-            <p>Add your details, upload a PDF resume, and choose how you want to practice.</p></div>
-            """,
-            unsafe_allow_html=True,
-        )
-        setup_left, setup_right = st.columns([1, 1], gap="large")
-        with setup_left:
-            st.markdown("**01 · Candidate details**")
-            name = st.text_input(
-                "Candidate name",
-                placeholder="e.g. Alex Morgan",
-                key="candidate_name_input",
+            with setup_right:
+                st.markdown("**02 · Your resume**")
+                resume_file = st.file_uploader(
+                    "Drag and drop your resume PDF here",
+                    type=["pdf"],
+                    help="PDF only. Maximum file size: 5 MB.",
+                    key="resume_pdf",
+                )
+                st.caption("PDF only · Up to 5 MB · Processed in memory")
+                if resume_file:
+                    st.success(f"{resume_file.name} is ready")
+
+            st.markdown('<div id="interview-modes"></div>', unsafe_allow_html=True)
+            st.markdown("**03 · Choose your interview mode**")
+            mode_cards = st.columns(2, gap="medium")
+            with mode_cards[0]:
+                st.markdown(
+                    '<div class="flow-card"><span class="step-index">TEXT CHAT</span>'
+                    '<h3>Practice at your pace</h3><p>Answer tailored questions in a focused chat.</p></div>',
+                    unsafe_allow_html=True,
+                )
+            with mode_cards[1]:
+                st.markdown(
+                    '<div class="flow-card"><span class="step-index">VIDEO AVATAR</span>'
+                    '<h3>Practice face to face</h3><p>Speak naturally with an interactive AI interviewer.</p></div>',
+                    unsafe_allow_html=True,
+                )
+
+            mode = st.radio(
+                "Interview mode",
+                ["Text interview", "Video interview"],
+                horizontal=True,
+                label_visibility="collapsed",
+                key="interview_mode",
             )
-            role = st.text_input(
-                "Target job role",
-                placeholder="e.g. Python Backend Developer",
-                key="target_role_input",
+
+            groq_source = get_secret_source("GROQ_API_KEY")
+            bey_source = get_secret_source("BEYOND_PRESENCE_API_KEY")
+            groq_configured = groq_source != "missing"
+            bey_configured = bey_source != "missing"
+            needs_key_attention = (not groq_configured) or (
+                mode == "Video interview" and (not bey_configured or "bey_avatar_error" in st.session_state)
             )
-            st.markdown('<p class="role-caption">QUICK SELECT A ROLE</p>', unsafe_allow_html=True)
-            role_columns = st.columns(4)
-            for role_column, suggested_role in zip(
-                role_columns,
-                ["Python Developer", "AI/ML Engineer", "Frontend Developer", "Data Analyst"],
+
+            with st.expander(
+                "API connection & keys",
+                expanded=needs_key_attention,
             ):
-                with role_column:
-                    st.button(
-                        suggested_role,
-                        key=f"role-chip-{suggested_role}",
-                        on_click=set_target_role,
-                        args=(suggested_role,),
-                        use_container_width=True,
+                status_cols = st.columns(2)
+                with status_cols[0]:
+                    if groq_configured:
+                        st.success(f"Groq API key detected ({groq_source})")
+                    else:
+                        st.error("Groq API key not found (GROQ_API_KEY)")
+                with status_cols[1]:
+                    if bey_configured:
+                        st.success(f"Beyond Presence API key detected ({bey_source})")
+                    else:
+                        st.warning("Beyond Presence API key not found (BEYOND_PRESENCE_API_KEY)")
+
+                st.caption(
+                    "On Streamlit Community Cloud, add keys in Manage app -> Settings -> Secrets "
+                    "using TOML format (GROQ_API_KEY = \"...\" and BEYOND_PRESENCE_API_KEY = \"...\"), "
+                    "or paste session keys below to test immediately."
+                )
+                key_cols = st.columns(2)
+                with key_cols[0]:
+                    override_groq = st.text_input(
+                        "Session Groq API key (optional override)",
+                        type="password",
+                        placeholder="gsk_...",
+                        key="session_groq_key_input",
+                    )
+                with key_cols[1]:
+                    override_bey = st.text_input(
+                        "Session Beyond Presence API key (optional override)",
+                        type="password",
+                        placeholder="sk-...",
+                        key="session_bey_key_input",
                     )
 
-        with setup_right:
-            st.markdown("**02 · Your resume**")
-            resume_file = st.file_uploader(
-                "Drag and drop your resume PDF here",
-                type=["pdf"],
-                help="PDF only. Maximum file size: 5 MB.",
-                key="resume_pdf",
-            )
-            st.caption("PDF only · Up to 5 MB · Processed in memory")
-            if resume_file:
-                st.success(f"{resume_file.name} is ready")
+                if st.button("Apply & test API connections", key="test_api_connections"):
+                    overrides = dict(st.session_state.get("api_key_overrides", {}))
+                    if override_groq and override_groq.strip():
+                        overrides["GROQ_API_KEY"] = override_groq.strip()
+                    if override_bey and override_bey.strip():
+                        overrides["BEYOND_PRESENCE_API_KEY"] = override_bey.strip()
+                    st.session_state["api_key_overrides"] = overrides
+                    st.session_state.pop("bey_avatars", None)
+                    st.session_state.pop("bey_avatar_error", None)
+                    sync_secrets_to_env(ROOT / ".env")
 
-        st.markdown('<div id="interview-modes"></div>', unsafe_allow_html=True)
-        st.markdown("**03 · Choose your interview mode**")
-        mode_cards = st.columns(2, gap="medium")
-        with mode_cards[0]:
-            st.markdown(
-                '<div class="flow-card"><span class="step-index">TEXT CHAT</span>'
-                '<h3>Practice at your pace</h3><p>Answer tailored questions in a focused chat.</p></div>',
-                unsafe_allow_html=True,
-            )
-        with mode_cards[1]:
-            st.markdown(
-                '<div class="flow-card"><span class="step-index">VIDEO AVATAR</span>'
-                '<h3>Practice face to face</h3><p>Speak naturally with an interactive AI interviewer.</p></div>',
-                unsafe_allow_html=True,
-            )
-
-        mode = st.radio(
-            "Interview mode",
-            ["Text interview", "Video interview"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="interview_mode",
-        )
-
-        groq_source = get_secret_source("GROQ_API_KEY")
-        bey_source = get_secret_source("BEYOND_PRESENCE_API_KEY")
-        groq_configured = groq_source != "missing"
-        bey_configured = bey_source != "missing"
-        needs_key_attention = (not groq_configured) or (
-            mode == "Video interview" and (not bey_configured or "bey_avatar_error" in st.session_state)
-        )
-
-        with st.expander(
-            "API connection & keys",
-            expanded=needs_key_attention,
-        ):
-            status_cols = st.columns(2)
-            with status_cols[0]:
-                if groq_configured:
-                    st.success(f"Groq API key detected ({groq_source})")
-                else:
-                    st.error("Groq API key not found (GROQ_API_KEY)")
-            with status_cols[1]:
-                if bey_configured:
-                    st.success(f"Beyond Presence API key detected ({bey_source})")
-                else:
-                    st.warning("Beyond Presence API key not found (BEYOND_PRESENCE_API_KEY)")
-
-            st.caption(
-                "On Streamlit Community Cloud, add keys in Manage app -> Settings -> Secrets "
-                "using TOML format (GROQ_API_KEY = \"...\" and BEYOND_PRESENCE_API_KEY = \"...\"), "
-                "or paste session keys below to test immediately."
-            )
-            key_cols = st.columns(2)
-            with key_cols[0]:
-                override_groq = st.text_input(
-                    "Session Groq API key (optional override)",
-                    type="password",
-                    placeholder="gsk_...",
-                    key="session_groq_key_input",
-                )
-            with key_cols[1]:
-                override_bey = st.text_input(
-                    "Session Beyond Presence API key (optional override)",
-                    type="password",
-                    placeholder="sk-...",
-                    key="session_bey_key_input",
-                )
-
-            if st.button("Apply & test API connections", key="test_api_connections"):
-                overrides = dict(st.session_state.get("api_key_overrides", {}))
-                if override_groq and override_groq.strip():
-                    overrides["GROQ_API_KEY"] = override_groq.strip()
-                if override_bey and override_bey.strip():
-                    overrides["BEYOND_PRESENCE_API_KEY"] = override_bey.strip()
-                st.session_state["api_key_overrides"] = overrides
-                st.session_state.pop("bey_avatars", None)
-                st.session_state.pop("bey_avatar_error", None)
-                sync_secrets_to_env(ROOT / ".env")
-
-                test_results = []
-                try:
-                    GroqClient().test_connection()
-                    test_results.append(("success", "Groq connected successfully."))
-                except Exception as exc:
-                    test_results.append(("error", f"Groq connection failed: {exc}"))
-
-                if get_secret("BEYOND_PRESENCE_API_KEY"):
+                    test_results = []
                     try:
-                        loaded = BeyondPresenceClient().list_avatars()
-                        st.session_state.bey_avatars = loaded
-                        test_results.append(
-                            ("success", f"Beyond Presence connected ({len(loaded)} avatars available).")
-                        )
+                        GroqClient().test_connection()
+                        test_results.append(("success", "Groq connected successfully."))
+                    except Exception as exc:
+                        test_results.append(("error", f"Groq connection failed: {exc}"))
+
+                    if get_secret("BEYOND_PRESENCE_API_KEY"):
+                        try:
+                            loaded = BeyondPresenceClient().list_avatars()
+                            st.session_state.bey_avatars = loaded
+                            test_results.append(
+                                ("success", f"Beyond Presence connected ({len(loaded)} avatars available).")
+                            )
+                        except Exception as exc:
+                            st.session_state.bey_avatar_error = str(exc)
+                            test_results.append(("error", f"Beyond Presence connection failed: {exc}"))
+                    else:
+                        test_results.append(("warning", "Beyond Presence key not set (required only for Video interview)."))
+                    st.session_state["api_test_results"] = test_results
+                    st.rerun()
+
+                for level, msg in st.session_state.get("api_test_results", []):
+                    getattr(st, level)(msg)
+
+            selected_avatar_id = None
+            if mode == "Video interview":
+                if "bey_avatars" not in st.session_state and "bey_avatar_error" not in st.session_state:
+                    try:
+                        with st.spinner("Loading available avatars..."):
+                            st.session_state.bey_avatars = BeyondPresenceClient().list_avatars()
                     except Exception as exc:
                         st.session_state.bey_avatar_error = str(exc)
-                        test_results.append(("error", f"Beyond Presence connection failed: {exc}"))
-                else:
-                    test_results.append(("warning", "Beyond Presence key not set (required only for Video interview)."))
-                st.session_state["api_test_results"] = test_results
-                st.rerun()
 
-            for level, msg in st.session_state.get("api_test_results", []):
-                getattr(st, level)(msg)
-
-        selected_avatar_id = None
-        if mode == "Video interview":
-            if "bey_avatars" not in st.session_state and "bey_avatar_error" not in st.session_state:
-                try:
-                    with st.spinner("Loading available avatars..."):
-                        st.session_state.bey_avatars = BeyondPresenceClient().list_avatars()
-                except Exception as exc:
-                    st.session_state.bey_avatar_error = str(exc)
-
-            if "bey_avatar_error" in st.session_state:
-                st.error(f"Could not load Beyond Presence avatars: {st.session_state.bey_avatar_error}")
-                if st.button("Retry loading avatars", key="retry_avatars_error"):
-                    st.session_state.pop("bey_avatar_error", None)
-                    st.session_state.pop("bey_avatars", None)
-                    sync_secrets_to_env(ROOT / ".env")
-                    st.rerun()
-            else:
-                avatars = st.session_state.bey_avatars
-                if not avatars:
-                    st.warning(
-                        "No available avatars were found in this Beyond Presence account. "
-                        "Check your API key and account's available avatars."
-                    )
-                    if st.button("Retry loading avatars", key="retry_avatars_empty"):
+                if "bey_avatar_error" in st.session_state:
+                    st.error(f"Could not load Beyond Presence avatars: {st.session_state.bey_avatar_error}")
+                    if st.button("Retry loading avatars", key="retry_avatars_error"):
+                        st.session_state.pop("bey_avatar_error", None)
                         st.session_state.pop("bey_avatars", None)
                         sync_secrets_to_env(ROOT / ".env")
                         st.rerun()
                 else:
-                    avatar_labels = {
-                        avatar["id"]: (
-                            f"{avatar['name']} ({avatar.get('visibility', 'available')})"
+                    avatars = st.session_state.bey_avatars
+                    if not avatars:
+                        st.warning(
+                            "No available avatars were found in this Beyond Presence account. "
+                            "Check your API key and account's available avatars."
                         )
-                        for avatar in avatars
-                    }
-                    selected_avatar_id = st.selectbox(
-                        "Choose your interviewer avatar",
-                        options=list(avatar_labels),
-                        format_func=lambda avatar_id: avatar_labels[avatar_id],
-                    )
-
-        if st.button(
-            "Analyze Resume & Start Interview",
-            type="primary",
-            use_container_width=True,
-        ):
-            if not name or not name.strip():
-                st.error("Please enter your name.")
-            elif not role or not role.strip():
-                st.error("Please enter a target job role.")
-            elif resume_file is None:
-                st.error("Please upload your resume.")
-            elif resume_file.size > 5 * 1024 * 1024:
-                st.error("Your PDF exceeds the 5 MB limit.")
-            elif mode == "Video interview" and not selected_avatar_id:
-                st.error("Choose an available avatar before starting a video interview.")
-            else:
-                try:
-                    with st.spinner("Reading your resume..."):
-                        resume_text = extract_text_from_pdf(resume_file)
-                    groq = GroqClient()
-                    st.session_state.groq = groq
-                    st.session_state.resume_text = resume_text
-                    st.session_state.candidate_name = name.strip()
-                    st.session_state.target_role = role.strip()
-                    st.session_state.mode = mode
-                    st.session_state.messages = [
-                        system_prompt(name.strip(), role.strip(), resume_text)
-                    ]
-
-                    first_question = None
-                    if mode == "Text interview":
-                        with st.spinner("Preparing your interviewer..."):
-                            first_question = groq.chat(
-                                st.session_state.messages,
-                                max_tokens=180,
+                        if st.button("Retry loading avatars", key="retry_avatars_empty"):
+                            st.session_state.pop("bey_avatars", None)
+                            sync_secrets_to_env(ROOT / ".env")
+                            st.rerun()
+                    else:
+                        avatar_labels = {
+                            avatar["id"]: (
+                                f"{avatar['name']} ({avatar.get('visibility', 'available')})"
                             )
-                    avatar_room = None
-                    if mode == "Video interview":
-                        with st.spinner("Preparing your selected avatar..."):
-                            beyond = BeyondPresenceClient()
-                            agent = beyond.create_interview_agent(
-                                selected_avatar_id,
-                                name.strip(),
-                                role.strip(),
-                                resume_text=resume_text,
+                            for avatar in avatars
+                        }
+                        selected_avatar_id = st.selectbox(
+                            "Choose your interviewer avatar",
+                            options=list(avatar_labels),
+                            format_func=lambda avatar_id: avatar_labels[avatar_id],
+                        )
+
+            if st.button(
+                "Analyze Resume & Start Interview",
+                type="primary",
+                use_container_width=True,
+            ):
+                if not name or not name.strip():
+                    st.error("Please enter your name.")
+                elif not role or not role.strip():
+                    st.error("Please enter a target job role.")
+                elif resume_file is None:
+                    st.error("Please upload your resume.")
+                elif resume_file.size > 5 * 1024 * 1024:
+                    st.error("Your PDF exceeds the 5 MB limit.")
+                elif mode == "Video interview" and not selected_avatar_id:
+                    st.error("Choose an available avatar before starting a video interview.")
+                else:
+                    try:
+                        with st.spinner("Reading your resume..."):
+                            resume_text = extract_text_from_pdf(resume_file)
+                        groq = GroqClient()
+                        st.session_state.groq = groq
+                        st.session_state.resume_text = resume_text
+                        st.session_state.candidate_name = name.strip()
+                        st.session_state.target_role = role.strip()
+                        st.session_state.mode = mode
+                        st.session_state.messages = [
+                            system_prompt(name.strip(), role.strip(), resume_text)
+                        ]
+
+                        first_question = None
+                        if mode == "Text interview":
+                            with st.spinner("Preparing your interviewer..."):
+                                first_question = groq.chat(
+                                    st.session_state.messages,
+                                    max_tokens=180,
+                                )
+                        avatar_room = None
+                        if mode == "Video interview":
+                            with st.spinner("Preparing your selected avatar..."):
+                                beyond = BeyondPresenceClient()
+                                agent = beyond.create_interview_agent(
+                                    selected_avatar_id,
+                                    name.strip(),
+                                    role.strip(),
+                                    resume_text=resume_text,
+                                )
+                                avatar_room = beyond.get_agent_url(agent["id"])
+                            st.session_state.avatar_agent_id = agent["id"]
+                            st.session_state.selected_avatar_name = next(
+                                avatar["name"]
+                                for avatar in st.session_state.bey_avatars
+                                if avatar["id"] == selected_avatar_id
                             )
-                            avatar_room = beyond.get_agent_url(agent["id"])
-                        st.session_state.avatar_agent_id = agent["id"]
-                        st.session_state.selected_avatar_name = next(
-                            avatar["name"]
-                            for avatar in st.session_state.bey_avatars
-                            if avatar["id"] == selected_avatar_id
-                        )
-                    if first_question:
-                        st.session_state.messages.append(
-                            {"role": "assistant", "content": first_question}
-                        )
-                    st.session_state.avatar_room = avatar_room
-                    st.session_state.question_count = 1 if first_question else 0
-                    st.session_state.stage = "interview"
-                    st.rerun()
-                except ValueError as exc:
-                    st.error(str(exc))
-                except Exception as exc:
-                    st.error(f"We couldn't start the interview: {exc}")
+                        if first_question:
+                            st.session_state.messages.append(
+                                {"role": "assistant", "content": first_question}
+                            )
+                        st.session_state.avatar_room = avatar_room
+                        st.session_state.question_count = 1 if first_question else 0
+                        st.session_state.stage = "interview"
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    except Exception as exc:
+                        st.error(f"We couldn't start the interview: {exc}")
 
     st.markdown('<div id="how-it-works"></div>', unsafe_allow_html=True)
     st.markdown(
