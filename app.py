@@ -12,6 +12,14 @@ from utils.video_avatar import BeyondPresenceClient
 
 
 load_dotenv()
+for _secret_name in ("GROQ_API_KEY", "BEYOND_PRESENCE_API_KEY"):
+    if os.getenv(_secret_name):
+        continue
+    try:
+        os.environ[_secret_name] = st.secrets[_secret_name]
+    except (FileNotFoundError, KeyError):
+        continue
+
 ROOT = Path(__file__).resolve().parent
 
 st.set_page_config(
