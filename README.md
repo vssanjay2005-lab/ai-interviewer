@@ -36,14 +36,15 @@ Open the URL printed by Streamlit, usually `http://localhost:8501`.
 
 1. Push this project to a GitHub repository.
 2. In [Streamlit Community Cloud](https://share.streamlit.io/), create an app from that repository, select the `main` branch, and set the app file to `app.py`.
-3. Add the required API keys in the app's **Secrets** settings:
+3. Add the required API keys in the app's **Manage app → Settings → Secrets** panel (TOML format, with values wrapped in double quotes):
 
    ```toml
    GROQ_API_KEY = "your-groq-api-key"
    BEYOND_PRESENCE_API_KEY = "your-beyond-presence-api-key"
    ```
 
-4. Deploy the app. Streamlit installs dependencies from `requirements.txt`.
+   (`BEY_API_KEY` and nested TOML sections such as `[secrets]` are also supported.)
+4. Save the secrets and **Reboot** the app from Streamlit Community Cloud. Streamlit installs dependencies from `requirements.txt`.
 
 Never commit `.env` or paste API keys into source files; configure secrets in Streamlit Cloud instead.
 The landing-page portrait is a static Unsplash image used as an illustration; it is not a live avatar feed.

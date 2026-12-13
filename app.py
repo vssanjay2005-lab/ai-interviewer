@@ -1,32 +1,25 @@
 import base64
-import os
 from datetime import date
 from pathlib import Path
 
 import streamlit as st
-from dotenv import load_dotenv
 
 from utils.pdf_parser import extract_text_from_pdf
 from utils.groq_client import GroqClient
 from utils.report import build_scorecard_pdf
+from utils.secrets import get_secret, get_secret_source, sync_secrets_to_env
 from utils.video_avatar import BeyondPresenceClient
 
 
 ROOT = Path(__file__).resolve().parent
-load_dotenv(ROOT / ".env")
-for _secret_name in ("GROQ_API_KEY", "BEYOND_PRESENCE_API_KEY"):
-    if os.getenv(_secret_name):
-        continue
-    try:
-        os.environ[_secret_name] = st.secrets[_secret_name]
-    except (FileNotFoundError, KeyError):
-        continue
 
 st.set_page_config(
     page_title="AI Interviewer | Practice with confidence",
     page_icon=":material/record_voice_over:",
     layout="wide",
 )
+
+sync_secrets_to_env(ROOT / ".env")
 
 if "stage" not in st.session_state:
     st.session_state.stage = "setup"
@@ -132,6 +125,8 @@ if stage == "setup":
         .setup-intro p { margin:7px 0 0;color:#97a6bc;font-size:12px; }
         [data-testid="stTextInput"] label,[data-testid="stFileUploader"] label,
         [data-testid="stRadio"] label,[data-testid="stSelectbox"] label { color:#d5deeb!important; }
+        [data-testid="stExpander"] { background:#0d1421;border:1px solid #2b374b;border-radius:12px; }
+        [data-testid="stExpander"] summary,[data-testid="stExpander"] p { color:#d5deeb!important; }
         [data-testid="stTextInput"] input,[data-testid="stSelectbox"] div[data-baseweb="select"] > div {
           color:#f8fafc;background:#0d1421;border:1px solid #2b374b;border-radius:9px; }
         [data-testid="stTextInput"] input:focus { border-color:#818cf8;box-shadow:0 0 0 1px #818cf8; }
@@ -416,6 +411,88 @@ if stage == "setup":
             label_visibility="collapsed",
             key="interview_mode",
         )
+
+        groq_source = get_secret_source("GROQ_API_KEY")
+        bey_source = get_secret_source("BEYOND_PRESENCE_API_KEY")
+        groq_configured = groq_source != "missing"
+        bey_configured = bey_source != "missing"
+        needs_key_attention = (not groq_configured) or (
+            mode == "Video interview" and (not bey_configured or "bey_avatar_error" in st.session_state)
+        )
+
+        with st.expander(
+            "API connection & keys",
+            expanded=needs_key_attention,
+        ):
+            status_cols = st.columns(2)
+            with status_cols[0]:
+                if groq_configured:
+                    st.success(f"Groq API key detected ({groq_source})")
+                else:
+                    st.error("Groq API key not found (GROQ_API_KEY)")
+            with status_cols[1]:
+                if bey_configured:
+                    st.success(f"Beyond Presence API key detected ({bey_source})")
+                else:
+                    st.warning("Beyond Presence API key not found (BEYOND_PRESENCE_API_KEY)")
+
+            st.caption(
+                "On Streamlit Community Cloud, add keys in Manage app -> Settings -> Secrets "
+                "using TOML format (GROQ_API_KEY = \"...\" and BEYOND_PRESENCE_API_KEY = \"...\"), "
+                "or paste session keys below to test immediately."
+            )
+            key_cols = st.columns(2)
+            with key_cols[0]:
+                override_groq = st.text_input(
+                    "Session Groq API key (optional override)",
+                    type="password",
+                    placeholder="gsk_...",
+                    key="session_groq_key_input",
+                )
+            with key_cols[1]:
+                override_bey = st.text_input(
+                    "Session Beyond Presence API key (optional override)",
+                    type="password",
+                    placeholder="sk-...",
+                    key="session_bey_key_input",
+                )
+
+            if st.button("Apply & test API connections", key="test_api_connections"):
+                overrides = dict(st.session_state.get("api_key_overrides", {}))
+                if override_groq and override_groq.strip():
+                    overrides["GROQ_API_KEY"] = override_groq.strip()
+                if override_bey and override_bey.strip():
+                    overrides["BEYOND_PRESENCE_API_KEY"] = override_bey.strip()
+                st.session_state["api_key_overrides"] = overrides
+                st.session_state.pop("bey_avatars", None)
+                st.session_state.pop("bey_avatar_error", None)
+                sync_secrets_to_env(ROOT / ".env")
+
+                test_results = []
+                try:
+                    GroqClient().test_connection()
+                    test_results.append(("success", "Groq connected successfully."))
+                except Exception as exc:
+                    test_results.append(("error", f"Groq connection failed: {exc}"))
+
+                if get_secret("BEYOND_PRESENCE_API_KEY"):
+                    try:
+                        loaded = BeyondPresenceClient().list_avatars()
+                        st.session_state.bey_avatars = loaded
+                        test_results.append(
+                            ("success", f"Beyond Presence connected ({len(loaded)} avatars available).")
+                        )
+                    except Exception as exc:
+                        st.session_state.bey_avatar_error = str(exc)
+                        test_results.append(("error", f"Beyond Presence connection failed: {exc}"))
+                else:
+                    test_results.append(("warning", "Beyond Presence key not set (required only for Video interview)."))
+                st.session_state["api_test_results"] = test_results
+                st.rerun()
+
+            for level, msg in st.session_state.get("api_test_results", []):
+                getattr(st, level)(msg)
+
         selected_avatar_id = None
         if mode == "Video interview":
             if "bey_avatars" not in st.session_state and "bey_avatar_error" not in st.session_state:
@@ -427,8 +504,10 @@ if stage == "setup":
 
             if "bey_avatar_error" in st.session_state:
                 st.error(f"Could not load Beyond Presence avatars: {st.session_state.bey_avatar_error}")
-                if st.button("Retry loading avatars"):
+                if st.button("Retry loading avatars", key="retry_avatars_error"):
                     st.session_state.pop("bey_avatar_error", None)
+                    st.session_state.pop("bey_avatars", None)
+                    sync_secrets_to_env(ROOT / ".env")
                     st.rerun()
             else:
                 avatars = st.session_state.bey_avatars
@@ -437,6 +516,10 @@ if stage == "setup":
                         "No available avatars were found in this Beyond Presence account. "
                         "Check your API key and account's available avatars."
                     )
+                    if st.button("Retry loading avatars", key="retry_avatars_empty"):
+                        st.session_state.pop("bey_avatars", None)
+                        sync_secrets_to_env(ROOT / ".env")
+                        st.rerun()
                 else:
                     avatar_labels = {
                         avatar["id"]: (
@@ -494,6 +577,7 @@ if stage == "setup":
                                 selected_avatar_id,
                                 name.strip(),
                                 role.strip(),
+                                resume_text=resume_text,
                             )
                             avatar_room = beyond.get_agent_url(agent["id"])
                         st.session_state.avatar_agent_id = agent["id"]
@@ -626,13 +710,16 @@ elif stage == "interview":
             st.markdown(f"#### Interviewer avatar · {avatar_name}")
             st.markdown(
                 f'<iframe src="{room_url}" width="100%" height="720" '
-                'allow="camera; microphone; fullscreen" allowfullscreen '
+                'allow="camera; microphone; autoplay; fullscreen; display-capture; encrypted-media" '
+                'allowfullscreen '
                 'style="width:100%;height:min(78vh, 760px);min-height:600px;'
                 'border:0;border-radius:14px"></iframe>',
                 unsafe_allow_html=True,
             )
+            st.link_button("Open avatar interview in a new tab", room_url)
             st.info(
-                "Have the voice conversation in the avatar window. When you finish, "
+                "Have the voice conversation in the avatar window (or open it in a new tab if your "
+                "browser blocks embedded mic/camera access). When you finish, "
                 "click **Finish call & score** to evaluate its transcript."
             )
         else:
